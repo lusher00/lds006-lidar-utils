@@ -99,6 +99,21 @@ def test_decode():
     check("zero counts both kinds of no-return", s2.c["zero"] == 2, s2.c)
 
 
+def test_mounting():
+    print("mounting")
+    check("no offset, no flip: unchanged", lidar_server.robot_angle(10, 0, False) == 10)
+    check("offset 180", lidar_server.robot_angle(10, 180, False) == 190)
+    check("offset wraps", lidar_server.robot_angle(270, 180, False) == 90)
+    check("flip", lidar_server.robot_angle(10, 0, True) == 350)
+    check("flip then offset", lidar_server.robot_angle(10, 90, True) == 80)
+    s = lidar_server.Scanner(angle_offset=180)
+    s.ingest(fake_serial.packet(0xA0, dist=[1000, 1001, 1002, 1003]), time.monotonic())
+    check("a backwards scanner stores module 0-3 at robot 180-183",
+          s.dist[180:184] == [1000, 1001, 1002, 1003] and s.dist[0] == 0, s.dist[180:184])
+    h = s.health()
+    check("health reports the mounting", h["angle_offset"] == 180 and h["angle_flip"] is False, h)
+
+
 # ── the whole daemon, over HTTP ─────────────────────────────────────────
 def test_http():
     print("http")
@@ -185,6 +200,7 @@ def test_no_port():
 
 if __name__ == "__main__":
     test_decode()
+    test_mounting()
     test_http()
     test_dirty_stream()
     test_no_port()

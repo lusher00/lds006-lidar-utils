@@ -41,7 +41,15 @@ HTTP, all JSON, all CORS-open so a dashboard served from the Bone can read it:
                  this is
 
 Env: LIDAR_PORT (serial, default /dev/ttyAMA0), LIDAR_BAUD, LIDAR_HTTP_PORT
-(default 8081), LIDAR_AUTOSTART (default 1 — spin the motor at boot).
+(default 8081), LIDAR_AUTOSTART (default 1 — spin the motor at boot),
+LIDAR_ANGLE_OFFSET (degrees, default 0) and LIDAR_ANGLE_FLIP (default 0).
+
+Mounting. Every angle served is in the robot's frame, not the module's:
+0 = robot forward, increasing clockwise seen from above. A scanner bolted on
+backwards needs LIDAR_ANGLE_OFFSET=180; one upside down (counting the other
+way) needs LIDAR_ANGLE_FLIP=1. The flip is applied first, then the offset:
+    robot angle = ((-raw if FLIP else raw) + OFFSET) mod 360
+Consumers (hailo-tracker's panel and camera overlay) take these angles as-is.
 """
 
 import json
@@ -57,6 +65,15 @@ SERIAL_PORT = os.environ.get("LIDAR_PORT", "/dev/ttyAMA0")
 BAUD = int(os.environ.get("LIDAR_BAUD", "115200"))
 HTTP_PORT = int(os.environ.get("LIDAR_HTTP_PORT", "8081"))
 AUTOSTART = os.environ.get("LIDAR_AUTOSTART", "1") not in ("0", "no", "false")
+ANGLE_OFFSET = int(round(float(os.environ.get("LIDAR_ANGLE_OFFSET", "0")))) % 360
+ANGLE_FLIP = os.environ.get("LIDAR_ANGLE_FLIP", "0") not in ("0", "no", "false", "")
+
+
+def robot_angle(raw, offset=None, flip=None):
+    """The module's own angle (0-359) in the robot's frame; see Mounting."""
+    offset = ANGLE_OFFSET if offset is None else offset
+    flip = ANGLE_FLIP if flip is None else flip
+    return ((-raw if flip else raw) + offset) % 360
 
 PACKET_LEN = 22
 IDX_FIRST = 0xA0
@@ -70,8 +87,10 @@ STALE_S = 1.5
 class Scanner:
     """Owns the serial port. One reader thread, one lock, no callers on it."""
 
-    def __init__(self):
+    def __init__(self, angle_offset=None, angle_flip=None):
         self.lock = threading.Lock()
+        self.angle_offset = ANGLE_OFFSET if angle_offset is None else angle_offset % 360
+        self.angle_flip = ANGLE_FLIP if angle_flip is None else bool(angle_flip)
         self.dist = [0] * 360          # mm, 0 = no return
         self.sig = [0] * 360
         self.stamp = [0.0] * 360       # monotonic time each bin was written
@@ -197,7 +216,7 @@ class Scanner:
                     self.c["weak"] += 1
                 if dist == 0:
                     self.c["zero"] += 1
-                a = (base + s) % 360
+                a = robot_angle((base + s) % 360, self.angle_offset, self.angle_flip)
                 self.dist[a] = dist
                 self.sig[a] = pkt[off + 2] | (pkt[off + 3] << 8)
                 self.stamp[a] = now
@@ -223,6 +242,9 @@ class Scanner:
             "ok": err is None,
             "serial_error": err,
             "port": SERIAL_PORT,
+            # How module angles are turned into robot angles (see Mounting).
+            "angle_offset": self.angle_offset,
+            "angle_flip": self.angle_flip,
             # What the daemon last TOLD the motor to do. Whether anything is
             # actually turning is `spinning`: an unpowered scanner swallows
             # startlds$ without complaint and would otherwise read as running.

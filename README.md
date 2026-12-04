@@ -82,6 +82,8 @@ the tree so a deploy cannot wipe them:
 | `LIDAR_BAUD` | `115200` | fixed on this unit |
 | `LIDAR_HTTP_PORT` | `8081` | 8080 is hailo-tracker on the same Pi |
 | `LIDAR_AUTOSTART` | `1` | spin the motor as soon as the port opens |
+| `LIDAR_ANGLE_OFFSET` | `0` | degrees added to every angle, so 0 = robot forward. `180` for a scanner mounted backwards (the balance bot) |
+| `LIDAR_ANGLE_FLIP` | `0` | `1` reverses the direction angles count (scanner mounted upside down). Applied before the offset |
 
 ## Protocol
 
