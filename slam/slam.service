@@ -1,0 +1,24 @@
+[Unit]
+Description=bbot SLAM bridge — lidar + Bone odometry into slam_toolbox, map to the HUD on :8082
+After=network-online.target lidar.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/lds006-lidar-utils/slam
+EnvironmentFile=-/etc/default/slam
+# Keep ROS discovery on this Pi: nothing else on the network needs these
+# topics, and DDS multicast over WiFi/Tailscale is noise.
+Environment=ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/bin/bash -c 'source /opt/ros/jazzy/setup.bash && exec /usr/bin/python3 /home/ubuntu/lds006-lidar-utils/slam/slam_bridge.py'
+KillMode=mixed
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -6,3 +6,4 @@
 set -e
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 python3 tests/test_lidar_server.py "$@"
+python3 tests/test_slam.py "$@"

@@ -9,6 +9,9 @@
 #   status   service state and /health; no sync
 #   stop     stop the service (and the motor with it)
 #   start    start the service
+#   slam     rsync, then install/restart the SLAM bridge (slam/install_slam.sh;
+#            needs ROS 2 Jazzy on the Pi, see README, SLAM)
+#   slamlog  follow the SLAM bridge's journal
 #
 # Git lives on the Mac. The tree lands in ~/lds006-lidar-utils on the Pi as plain files;
 # --delete keeps it an exact copy, which is why the Pi's own settings live in
@@ -48,8 +51,14 @@ case "$action" in
     ssh "$PI" "cd ~/$DIR && ./tests/run_tests.sh"
     ;;
   status)
-    ssh "$PI" "systemctl status -n 0 --no-pager lidar; echo; curl -s localhost:8081/health | python3 -m json.tool"
+    ssh "$PI" "systemctl status -n 0 --no-pager lidar slam; echo; curl -s localhost:8081/health | python3 -m json.tool; curl -s localhost:8082/status | head -c 600; echo"
     ;;
+  slam)
+    do_sync
+    echo "== SLAM bridge on $PI"
+    ssh -t "$PI" "cd ~/$DIR && slam/install_slam.sh"
+    ;;
+  slamlog) ssh -t "$PI" "journalctl -u slam -f -n 50" ;;
   stop)   ssh -t "$PI" "sudo systemctl stop lidar" ;;
   start)  ssh -t "$PI" "sudo systemctl start lidar" ;;
   *)      sed -n '2,20p' "$0"; exit 2 ;;

@@ -24,8 +24,9 @@ Written for a Pi 5 running Ubuntu, alongside
 up on the [balance_bot](https://github.com/lusher00/balance_bot) dashboard. It
 needs nothing from either of them.
 
-**Status:** bring-up. The scan is displayed and its health is measured. Nothing
-steers a robot with it yet.
+**Status:** the scan is displayed and its health is measured, and it feeds
+2D SLAM (slam_toolbox, see **SLAM** below) with the map live in the tracker
+HUD. Nothing steers a robot with it yet.
 
 ---
 
@@ -161,6 +162,66 @@ causes that look identical from a plot:
   the Pi directly. No lidar data crosses robot-link, and none of it reaches the
   balance loop.
 
+## SLAM
+
+`slam/` turns this scan plus the balance bot's wheel encoders into a map, with
+[slam_toolbox](https://github.com/SteveMacenski/slam_toolbox) on ROS 2 Jazzy,
+and serves the map to the hailo-tracker page.
+
+    lidar_server.py :8081/scan ──▶ /scan ─────────────────┐
+    Bone ws :8675 (encoders)   ──▶ /odom, TF odom→base_link ┼─▶ slam_toolbox ─▶ /map, TF map→odom
+                                                          │                     │
+    tracker HUD map panel ◀── :8082 /status /map.png ◀────┴─────────────────────┘
+
+`slam_bridge.py` is the only ROS node of ours. It polls the daemon for each new
+revolution and publishes it as a `LaserScan` (daemon angles run clockwise,
+LaserScan's counter-clockwise, so bin i is daemon bin 360 − i), reads the
+Bone's telemetry websocket for encoder ticks (`bone_odom.py`, stdlib only; it
+asks the bot to turn encoder telemetry on) and integrates them into `/odom`,
+runs slam_toolbox as a child process, and serves the result over HTTP. Neither
+the daemon nor the Bone changes: no Bone build, no robot-link change.
+
+| Endpoint (port 8082) | |
+|---|---|
+| `GET /status` | enabled, running, pose in the map, map size/origin/version, scans published and dropped for tilt, Bone odometry state, settings |
+| `GET /map.png` | the map, grey: unknown dark, free mid, walls bright; row 0 = north. `/status` `map.x0,y0` is its bottom-left corner in metres, `map.res` metres a pixel |
+| `POST /control` | any of `{"enabled": bool, "reset": true, "save": true, "track_mm", "max_tilt_deg", "lidar_x_mm"}` |
+
+Every control is live from the HUD (map panel buttons, or Lidar tab → SLAM)
+and kept in `~/.local/share/slam/settings.json` on the Pi:
+
+| Setting | Default | |
+|---|---|---|
+| `enabled` | off | starts/stops slam_toolbox (and the Bone connection) |
+| `track_mm` | 200 | wheel separation, for heading from the encoders. Not in the firmware; measure it. A wrong value only weakens the heading guess, the scan matcher corrects it |
+| `max_tilt_deg` | 6 | scans taken while the bot leans more than this (pitch from balance) are dropped — a tilted scan plane sees the floor |
+| `lidar_x_mm` | 0 | scanner ahead of the wheel axle |
+
+**Reset** restarts slam_toolbox, so the new map starts where the bot is.
+**Save map** writes `~/.local/share/slam/maps/map-<time>.{pgm,yaml,png}` —
+the `.pgm` + `.yaml` pair is the nav2 map_server format.
+
+The slam_toolbox tuning is `slam/slam_params.yaml` (5 cm cells, 6 m max
+range, loop closure on). ROS discovery is kept to the Pi
+(`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` in the unit).
+
+### Installing
+
+ROS 2 Jazzy on the Pi (Ubuntu 24.04), once:
+
+    sudo apt update && sudo apt install -y software-properties-common curl
+    sudo add-apt-repository -y universe
+    V=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F tag_name | awk -F\" '{print $4}')
+    curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/$V/ros2-apt-source_$V.$(. /etc/os-release && echo $VERSION_CODENAME)_all.deb"
+    sudo dpkg -i /tmp/ros2-apt-source.deb
+    sudo apt update && sudo apt install -y ros-jazzy-ros-base ros-jazzy-slam-toolbox python3-numpy
+
+Then from the Mac: `tools/deploy.sh slam` (VS Code task **slam: install/restart
+on Pi**). It syncs the tree and runs `slam/install_slam.sh`, which installs the
+`slam` service. The service starts with SLAM off; turn it on from the HUD.
+
+Without ROS the bridge still starts and serves `/status`, which says so.
+
 ## Deploying from the Mac
 
 Git lives on the Mac; the Pi gets plain files.
@@ -168,7 +229,9 @@ Git lives on the Mac; the Pi gets plain files.
     tools/deploy.sh              # rsync + ./install.sh on the Pi
     tools/deploy.sh sync         # files only, service untouched
     tools/deploy.sh test         # rsync, then run the suite on the Pi
-    tools/deploy.sh status       # service state + /health
+    tools/deploy.sh status       # service state + /health (+ SLAM /status)
+    tools/deploy.sh slam         # rsync + install/restart the SLAM bridge
+    tools/deploy.sh slamlog      # follow the SLAM bridge's journal
 
 Host defaults to the ssh alias `pi5-0`; override with `LIDAR_PI_SSH`. The same
 four are VS Code tasks in `.vscode/tasks.json`.
@@ -198,6 +261,11 @@ packets), and a missing serial port.
 | `config/lidar.env.example` | every setting, with its default |
 | `config/lidar_aliases.sh` | Pi shell helpers |
 | `tools/deploy.sh` | Mac → Pi |
+| `slam/slam_bridge.py` | SLAM bridge: scan + Bone odometry → slam_toolbox → map on :8082 |
+| `slam/bone_odom.py` | stdlib websocket client for the Bone's telemetry; wheel odometry |
+| `slam/slam_params.yaml` | slam_toolbox settings |
+| `slam/slam.service`, `slam/install_slam.sh` | the `slam` systemd unit and its installer |
+| `tests/test_slam.py` | SLAM bridge tests, no ROS needed |
 | `tests/` | off-device suite and the fake serial port |
 
 ### Bench tools
